@@ -1,3 +1,7 @@
+## 1.11.0
+
+When running on spot runners on RWX, ABQ now can resume from where it left off after spot interruption.
+
 ## 1.8.1
 
 ABQ 1.8.1 improves the error messaging when attempting to retry a run that has been cancelled.
