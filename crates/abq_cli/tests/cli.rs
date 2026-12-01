@@ -6252,7 +6252,7 @@ fn local_run_resumes_after_spot_interruption() {
     let tmp2 = tempdir.path().join("tmp2");
     std::fs::create_dir_all(&tmp2).unwrap();
 
-    // Attempt 2, as Mint retries it: only test2 and test3 run, and the results include all four.
+    // Attempt 2, as RWX retries it: only test2 and test3 run, and the results include all four.
     let simulation2 = simulation(vec![
         IfAliveReadAndWriteFake(Status::Success),
         IfAliveReadAndWriteFake(Status::Success),

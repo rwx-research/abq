@@ -1,8 +1,8 @@
-//! Resuming local runs on RWX Mint after a spot interruption.
+//! Resuming local runs on RWX after a spot interruption.
 //!
-//! When Mint is about to lose a spot instance, it writes the task's spot interruption notice
+//! When RWX is about to lose a spot instance, it writes the task's spot interruption notice
 //! file. ABQ then stops, records the tests completed so far in the `spot-interruption` retry
-//! action, and exits with [EXIT_CODE]. Mint retries the task on a non-spot instance with that retry action's env and
+//! action, and exits with [EXIT_CODE]. RWX retries the task on a non-spot instance with that retry action's env and
 //! data, and ABQ hydrates its results with the completed tests rather than running them again.
 
 use std::{
@@ -15,13 +15,13 @@ use abq_utils::exit::ExitCode;
 use abq_workers::resume::CompletedTest;
 use serde_derive::{Deserialize, Serialize};
 
-/// The exit code telling Mint that ABQ stopped because of a spot interruption.
+/// The exit code telling RWX that ABQ stopped because of a spot interruption.
 pub const EXIT_CODE: ExitCode = ExitCode::new(86);
 
 const RETRY_ACTION_KEY: &str = "spot-interruption";
 const RETRY_ENV_VAR: &str = "RWX_SPOT_INTERRUPTION_RETRY";
 const DATA_FILE: &str = "abq/completed-tests.json";
-/// Marks that an ABQ run in this task already resumed. Mint's retry data is read-only, and the
+/// Marks that an ABQ run in this task already resumed. RWX's retry data is read-only, and the
 /// temporary directory lives as long as the task.
 const RESUMED_MARKER: &str = "abq-resumed-after-spot-interruption";
 const NOTICE_POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -37,7 +37,7 @@ pub struct SpotInterruption {
 }
 
 impl SpotInterruption {
-    /// Returns [Some] when running in a Mint task that supports spot interruption retries.
+    /// Returns [Some] when running in an RWX task that supports spot interruption retries.
     pub fn from_env() -> Option<Self> {
         let notice_file = std::env::var_os("RWX_SPOT_INTERRUPTION_FILE")?;
         let retry_actions_dir = std::env::var_os("RWX_RETRY_ACTIONS")?;
@@ -47,7 +47,7 @@ impl SpotInterruption {
         })
     }
 
-    /// Resolves once Mint gives notice that the spot instance is about to be interrupted.
+    /// Resolves once RWX gives notice that the spot instance is about to be interrupted.
     pub async fn notice(&self) {
         while !self.notice_file.exists() {
             tokio::time::sleep(NOTICE_POLL_INTERVAL).await;
@@ -141,7 +141,7 @@ mod test {
         let env = std::fs::read_to_string(action_dir.join("env/RWX_SPOT_INTERRUPTION_RETRY"));
         assert_eq!(env.unwrap(), "true");
 
-        // Mint extracts the action's data directory as the retry's data directory.
+        // RWX extracts the action's data directory as the retry's data directory.
         let resumed_marker = dir.path().join("resumed");
         let read = take_retry_data(&action_dir.join("data"), &resumed_marker).unwrap();
         assert_eq!(read.len(), 1);

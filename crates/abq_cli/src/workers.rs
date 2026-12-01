@@ -301,7 +301,7 @@ async fn do_cancellation_shutdown(mut worker_pool: NegotiatedWorkers) -> ! {
     std::process::exit(ExitCode::CANCELLED.get());
 }
 
-/// Stops the run, records the tests completed so far for the retry Mint is about to start, and
+/// Stops the run, records the tests completed so far for the retry RWX is about to start, and
 /// writes out the results reported so far.
 async fn do_spot_interruption_shutdown(
     mut worker_pool: NegotiatedWorkers,
@@ -316,7 +316,7 @@ async fn do_spot_interruption_shutdown(
         native_runner_info, ..
     } = worker_pool.shutdown().await;
 
-    // Record the completed tests first; the retry depends on them, and Mint gives us little time.
+    // Record the completed tests first; the retry depends on them, and RWX gives us little time.
     if let Err(error) = spot_interruption.write_retry_action(resume_log.completed()) {
         eprintln!("Failed to record completed tests for the spot interruption retry: {error}");
     }
