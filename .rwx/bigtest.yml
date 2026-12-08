@@ -2,6 +2,15 @@ on:
   cli:
     init:
       commit-sha: ${{ event.git.sha }}
+  dispatch:
+    key: abq-bigtest
+    params:
+      - key: abq-version
+        name: ABQ version already published to staging
+        required: true
+    init:
+      commit-sha: ${{ event.git.sha }}
+      abq-version: ${{ event.dispatch.params.abq-version }}
 
 base:
   image: ubuntu:24.04
