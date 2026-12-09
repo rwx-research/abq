@@ -12,6 +12,7 @@ base:
 tasks:
   - key: code
     call: git/clone 2.2.0
+    cache: false
     with:
       repository: https://github.com/rwx-research/abq.git
       ref: ${{ init.commit-sha }}

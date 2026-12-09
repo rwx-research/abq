@@ -27,6 +27,7 @@ base:
 tasks:
   - key: code
     call: git/clone 2.2.0
+    cache: false
     with:
       repository: https://github.com/rwx-research/abq.git
       ref: ${{ init.commit-sha }}
@@ -153,7 +154,12 @@ tasks:
       LINUX_AARCH64: ${{ tasks.linux-aarch64.tasks.build.artifacts.release }}
       DARWIN_X86_64: ${{ tasks.sign-darwin-x86_64.artifacts.release }}
       DARWIN_AARCH64: ${{ tasks.sign-darwin-aarch64.artifacts.release }}
+      RELEASE_CHANNEL: ${{ init.release-channel }}
     run: |
+      if [[ "$RELEASE_CHANNEL" == "v1" && ! "$ABQ_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "Refusing to release $ABQ_VERSION to v1: the commit is not tagged with a release version." >&2
+        exit 1
+      fi
       upload() {
         export RELEASE_DIR="abq_${ABQ_VERSION}_$3"
         # deprecated, remove these when we fully migrate to RFC-20 style storage
