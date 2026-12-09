@@ -162,5 +162,5 @@ tasks:
     if: ${{ init.release == 'true' }}
     call: ${{ run.dir }}/release.yml
     init:
-      commit-sha: ${{ init.commit-sha }}
+      ref: ${{ init.commit-sha }}
       release-channel: unstable
