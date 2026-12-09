@@ -18,6 +18,13 @@ tasks:
       preserve-git-dir: true
       fetch-full-depth: true # get whole history for versioning
 
+  # git/clone only fetches the commit, so `git describe` misses tags pushed after
+  # that commit was first cloned. Never cache this, so builds see the current tags.
+  - key: tags
+    use: code
+    cache: false
+    run: git fetch --force origin '+refs/tags/*:refs/tags/*'
+
   - key: system
     run: |
       sudo apt-get update
@@ -33,7 +40,7 @@ tasks:
       "$HOME/.cargo/bin/rustup" target add "$(uname -m)-unknown-linux-musl"
 
   - key: build
-    use: [code, system, rust]
+    use: [tags, system, rust]
     timeout: 45m
     runner:
       cpus: 4

@@ -33,6 +33,13 @@ tasks:
       preserve-git-dir: true
       fetch-full-depth: true # get whole history for versioning
 
+  # git/clone only fetches the commit, so `git describe` misses tags pushed after
+  # that commit was first cloned. Never cache this, so builds see the current tags.
+  - key: tags
+    use: code
+    cache: false
+    run: git fetch --force origin '+refs/tags/*:refs/tags/*'
+
   - key: linux-x86_64
     call: ${{ run.dir }}/release-linux.yml
     init:
@@ -46,7 +53,7 @@ tasks:
       arch: arm64
 
   - key: darwin-aarch64
-    use: code
+    use: tags
     macos:
       version: 27
     timeout: 45m
@@ -60,7 +67,7 @@ tasks:
           path: release
 
   - key: darwin-x86_64
-    use: code
+    use: tags
     macos:
       version: 27
     timeout: 45m
