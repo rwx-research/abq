@@ -8,12 +8,12 @@ on:
         required: true
         values: [v1, unstable]
     init:
-      commit-sha: ${{ event.git.sha }}
+      ref: ${{ event.git.ref }}
       release-channel: ${{ event.dispatch.params.release-channel }}
     title: Release ABQ ${{ event.git.ref }} to ${{ init.release-channel }}
   cli:
     init:
-      commit-sha: ${{ event.git.sha }}
+      ref: ${{ event.git.sha }}
 
 concurrency-pools:
   - id: abq-release
@@ -29,20 +29,20 @@ tasks:
     call: git/clone 2.2.0
     with:
       repository: https://github.com/rwx-research/abq.git
-      ref: ${{ init.commit-sha }}
+      ref: ${{ init.ref }}
       preserve-git-dir: true
       fetch-full-depth: true # get whole history for versioning
 
   - key: linux-x86_64
     call: ${{ run.dir }}/release-linux.yml
     init:
-      commit-sha: ${{ init.commit-sha }}
+      ref: ${{ init.ref }}
       arch: x86_64
 
   - key: linux-aarch64
     call: ${{ run.dir }}/release-linux.yml
     init:
-      commit-sha: ${{ init.commit-sha }}
+      ref: ${{ init.ref }}
       arch: arm64
 
   - key: darwin-aarch64
@@ -153,7 +153,12 @@ tasks:
       LINUX_AARCH64: ${{ tasks.linux-aarch64.tasks.build.artifacts.release }}
       DARWIN_X86_64: ${{ tasks.sign-darwin-x86_64.artifacts.release }}
       DARWIN_AARCH64: ${{ tasks.sign-darwin-aarch64.artifacts.release }}
+      RELEASE_CHANNEL: ${{ init.release-channel }}
     run: |
+      if [[ "$RELEASE_CHANNEL" == "v1" && ! "$ABQ_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "Refusing to release $ABQ_VERSION to v1: the commit is not tagged with a release version." >&2
+        exit 1
+      fi
       upload() {
         export RELEASE_DIR="abq_${ABQ_VERSION}_$3"
         # deprecated, remove these when we fully migrate to RFC-20 style storage

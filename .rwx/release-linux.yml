@@ -1,7 +1,7 @@
 on:
   cli:
     init:
-      commit-sha: ${{ event.git.sha }}
+      ref: ${{ event.git.sha }}
       arch: x86_64
 
 base:
@@ -14,7 +14,7 @@ tasks:
     call: git/clone 2.2.0
     with:
       repository: https://github.com/rwx-research/abq.git
-      ref: ${{ init.commit-sha }}
+      ref: ${{ init.ref }}
       preserve-git-dir: true
       fetch-full-depth: true # get whole history for versioning
 
