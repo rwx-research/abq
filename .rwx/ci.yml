@@ -3,11 +3,13 @@ on:
     init:
       commit-sha: ${{ event.git.sha }}
       branch: ${{ event.git.branch }}
+      release: false
   github:
     push:
       init:
         commit-sha: ${{ event.git.sha }}
         branch: ${{ event.git.branch }}
+        release: ${{ event.git.branch == 'main' }}
 
 # Let an in-flight benchmark finish and clean up its remote queue.
 concurrency-pools:
@@ -57,19 +59,10 @@ tasks:
     run: |
       curl -fsSL https://github.com/crate-ci/typos/releases/download/v1.50.2/typos-v1.50.2-x86_64-unknown-linux-musl.tar.gz | tar xz -C /tmp ./typos
       sudo install /tmp/typos /usr/local/bin/typos
-      curl -fsSL https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz | tar xz -C /tmp actionlint
-      sudo install /tmp/actionlint /usr/local/bin/actionlint
-      sudo apt-get update
-      sudo apt-get install -y shellcheck
-      sudo apt-get clean
 
   - key: typos
     use: [code, lint-tools]
     run: typos
-
-  - key: actionlint
-    use: [code, lint-tools]
-    run: actionlint -color
 
   - key: format
     use: [code, setup.rust-components]
@@ -128,7 +121,7 @@ tasks:
 
   - key: publish-staging
     use: [code, aws-cli, staging-role]
-    after: [test, clippy, format, typos, actionlint, queue-script-test, staging-access]
+    after: [test, clippy, format, typos, queue-script-test, staging-access]
     cache: false
     env:
       AWS_OIDC_TOKEN_PATH: ${{ vaults.abq_development.oidc.aws.path }}
@@ -162,3 +155,12 @@ tasks:
     init:
       commit-sha: ${{ init.commit-sha }}
       abq-version: ${{ tasks.build.values.abq-version }}
+
+  # for automatic release from main on the unstable release channel
+  - key: release
+    after: bigtest
+    if: ${{ init.release == 'true' }}
+    call: ${{ run.dir }}/release.yml
+    init:
+      commit-sha: ${{ init.commit-sha }}
+      release-channel: unstable

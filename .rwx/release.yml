@@ -1,0 +1,209 @@
+on:
+  # for manual release on the v1 release channel
+  dispatch:
+    key: abq-release
+    params:
+      - key: release-channel
+        name: Release channel
+        required: true
+        values: [v1, unstable]
+    init:
+      commit-sha: ${{ event.git.sha }}
+      release-channel: ${{ event.dispatch.params.release-channel }}
+    title: Release ABQ ${{ event.git.ref }} to ${{ init.release-channel }}
+  cli:
+    init:
+      commit-sha: ${{ event.git.sha }}
+
+concurrency-pools:
+  - id: abq-release
+    capacity: 1
+    on-overflow: queue
+
+base:
+  image: ubuntu:24.04
+  config: rwx/base 1.2.0
+
+tasks:
+  - key: code
+    call: git/clone 2.2.0
+    with:
+      repository: https://github.com/rwx-research/abq.git
+      ref: ${{ init.commit-sha }}
+      preserve-git-dir: true
+      fetch-full-depth: true # get whole history for versioning
+
+  - key: linux-x86_64
+    call: ${{ run.dir }}/release-linux.yml
+    init:
+      commit-sha: ${{ init.commit-sha }}
+      arch: x86_64
+
+  - key: linux-aarch64
+    call: ${{ run.dir }}/release-linux.yml
+    init:
+      commit-sha: ${{ init.commit-sha }}
+      arch: arm64
+
+  - key: darwin-aarch64
+    use: code
+    macos:
+      version: 27
+    timeout: 45m
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    run: |
+      scripts/build-release.sh aarch64-apple-darwin darwin_aarch64
+    outputs:
+      artifacts:
+        - key: release
+          path: release
+
+  - key: darwin-x86_64
+    use: code
+    macos:
+      version: 27
+    timeout: 45m
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "10.12"
+    run: |
+      scripts/build-release.sh x86_64-apple-darwin darwin_x86-64
+    outputs:
+      artifacts:
+        - key: release
+          path: release
+
+  - key: rcodesign
+    run: |
+      curl -fsSL "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.22.0/apple-codesign-0.22.0-x86_64-unknown-linux-musl.tar.gz" \
+        | tar xz -C /tmp --strip-components=1 apple-codesign-0.22.0-x86_64-unknown-linux-musl/rcodesign
+      sudo install /tmp/rcodesign /usr/local/bin/rcodesign
+      sudo apt-get update
+      sudo apt-get install -y zip
+      sudo apt-get clean
+
+  - key: sign-darwin-aarch64
+    use: [code, rcodesign]
+    cache: false
+    env:
+      RELEASE: ${{ tasks.darwin-aarch64.artifacts.release }}
+      RWX_APPLE_DEVELOPER_ID_APPLICATION_CERT: ${{ vaults.abq_production.secrets.RWX_APPLE_DEVELOPER_ID_APPLICATION_CERT_2027 }}
+      RWX_APPLE_APP_STORE_CONNECT_API_KEY: ${{ vaults.abq_production.secrets.RWX_APPLE_APP_STORE_CONNECT_API_KEY }}
+    run: |
+      cp -R "$RELEASE" release
+      scripts/sign-darwin-release.sh release/abq_*_darwin_aarch64
+    outputs:
+      artifacts:
+        - key: release
+          path: release
+
+  - key: sign-darwin-x86_64
+    use: [code, rcodesign]
+    cache: false
+    env:
+      RELEASE: ${{ tasks.darwin-x86_64.artifacts.release }}
+      RWX_APPLE_DEVELOPER_ID_APPLICATION_CERT: ${{ vaults.abq_production.secrets.RWX_APPLE_DEVELOPER_ID_APPLICATION_CERT_2027 }}
+      RWX_APPLE_APP_STORE_CONNECT_API_KEY: ${{ vaults.abq_production.secrets.RWX_APPLE_APP_STORE_CONNECT_API_KEY }}
+    run: |
+      cp -R "$RELEASE" release
+      scripts/sign-darwin-release.sh release/abq_*_darwin_x86-64
+    outputs:
+      artifacts:
+        - key: release
+          path: release
+
+  - key: aws-cli
+    call: aws/install-cli 1.1.0
+
+  - key: development-role
+    call: aws/assume-role 2.1.0
+    with:
+      region: us-east-2
+      role-to-assume: ${{ vaults.abq_development.vars.AWS_ABQ_RELEASES_DEVELOPMENT_ROLE }}
+      role-session-name: abq-release-development-upload
+      profile-name: development
+      oidc-token-path-env-var: AWS_DEVELOPMENT_OIDC_TOKEN_PATH
+
+  - key: staging-role
+    call: aws/assume-role 2.1.0
+    with:
+      region: us-east-2
+      role-to-assume: ${{ vaults.abq_development.vars.AWS_ABQ_RELEASES_STAGING_ROLE }}
+      role-session-name: abq-release-staging-upload
+      profile-name: staging
+      oidc-token-path-env-var: AWS_DEVELOPMENT_OIDC_TOKEN_PATH
+
+  - key: production-role
+    call: aws/assume-role 2.1.0
+    with:
+      region: us-east-2
+      role-to-assume: ${{ vaults.abq_development.vars.AWS_ABQ_RELEASES_PRODUCTION_ROLE }}
+      role-session-name: abq-release-production-upload
+      profile-name: production
+      oidc-token-path-env-var: AWS_PRODUCTION_OIDC_TOKEN_PATH
+
+  - key: upload
+    use: [code, aws-cli, development-role, staging-role, production-role]
+    cache: false
+    env:
+      AWS_DEVELOPMENT_OIDC_TOKEN_PATH: ${{ vaults.abq_development.oidc.aws.path }}
+      AWS_PRODUCTION_OIDC_TOKEN_PATH: ${{ vaults.abq_production.oidc.aws.path }}
+      ABQ_VERSION: ${{ tasks.linux-x86_64.tasks.build.values.abq-version }}
+      LINUX_X86_64: ${{ tasks.linux-x86_64.tasks.build.artifacts.release }}
+      LINUX_AARCH64: ${{ tasks.linux-aarch64.tasks.build.artifacts.release }}
+      DARWIN_X86_64: ${{ tasks.sign-darwin-x86_64.artifacts.release }}
+      DARWIN_AARCH64: ${{ tasks.sign-darwin-aarch64.artifacts.release }}
+    run: |
+      upload() {
+        export RELEASE_DIR="abq_${ABQ_VERSION}_$3"
+        # deprecated, remove these when we fully migrate to RFC-20 style storage
+        export RELEASE_ARCHIVE="${RELEASE_DIR}.tar.gz"
+        export RELEASE_S3_OBJECT="abq/${ABQ_VERSION}/${RELEASE_ARCHIVE}"
+        export RELEASE_S3_NIGHTLY_OBJECT="abq/nightly/abq_nightly_$3"
+        # drop `NEW_` when we migrate to RFC-20 style storage
+        export NEW_RELEASE_S3_OBJECT="abq/${ABQ_VERSION}/$1/$2/abq"
+        export NEW_RELEASE_S3_NIGHTLY_OBJECT="abq/nightly/$1/$2/abq"
+        export NEW_RELEASE_S3_OBJECT_TESTER_HARNESS="abq/${ABQ_VERSION}/$1/$2/abq_tester_harness"
+        export NEW_RELEASE_S3_NIGHTLY_OBJECT_TESTER_HARNESS="abq/nightly/$1/$2/abq_tester_harness"
+        cp -R "$4/$RELEASE_DIR" .
+        # Deprecated. Remove archiving release when we fully migrate to RFC-20 style storage
+        tar -czf "$RELEASE_ARCHIVE" "$RELEASE_DIR"
+        AWS_PROFILE=development RELEASE_BUCKET=abq-releases-development scripts/upload-to-aws.sh
+        AWS_PROFILE=staging RELEASE_BUCKET=abq-releases-staging scripts/upload-to-aws.sh
+        AWS_PROFILE=production RELEASE_BUCKET=abq-releases scripts/upload-to-aws.sh
+      }
+      # todo: deprecate plaform key when we move to RFC 20 style abq uploads
+      upload linux x86_64 linux_x86-64 "$LINUX_X86_64"
+      upload linux aarch64 linux_aarch64 "$LINUX_AARCH64"
+      upload darwin x86_64 darwin_x86-64 "$DARWIN_X86_64"
+      upload darwin aarch64 darwin_aarch64 "$DARWIN_AARCH64"
+
+  - key: register-staging
+    after: upload
+    cache: false
+    env:
+      RWX_STAGING_CREATE_RELEASE_ACCESS_TOKEN: ${{ vaults.abq_development.secrets.RWX_STAGING_CREATE_RELEASE_ACCESS_TOKEN }}
+      ABQ_VERSION: ${{ tasks.linux-x86_64.tasks.build.values.abq-version }}
+      RELEASE_CHANNEL: ${{ init.release-channel }}
+    run: |
+      curl -X POST https://cloud.rwxstaging.com/abq/api/releases \
+        --fail-with-body \
+        -H "Authorization: Bearer $RWX_STAGING_CREATE_RELEASE_ACCESS_TOKEN" \
+        -H 'Content-Type: application/x-www-form-urlencoded; charset=utf-8' \
+        --data-urlencode "version=$ABQ_VERSION" \
+        --data-urlencode "release_channel=$RELEASE_CHANNEL"
+
+  - key: register-production
+    after: upload
+    cache: false
+    env:
+      RWX_PRODUCTION_CREATE_RELEASE_ACCESS_TOKEN: ${{ vaults.abq_production.secrets.RWX_PRODUCTION_CREATE_RELEASE_ACCESS_TOKEN }}
+      ABQ_VERSION: ${{ tasks.linux-x86_64.tasks.build.values.abq-version }}
+      RELEASE_CHANNEL: ${{ init.release-channel }}
+    run: |
+      curl -X POST https://cloud.rwx.com/abq/api/releases \
+        --fail-with-body \
+        -H "Authorization: Bearer $RWX_PRODUCTION_CREATE_RELEASE_ACCESS_TOKEN" \
+        -H 'Content-Type: application/x-www-form-urlencoded; charset=utf-8' \
+        --data-urlencode "version=$ABQ_VERSION" \
+        --data-urlencode "release_channel=$RELEASE_CHANNEL"
